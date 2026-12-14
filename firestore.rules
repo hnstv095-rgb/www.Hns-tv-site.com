@@ -1,0 +1,65 @@
+rules_version = '2';
+// =============================================================================
+// HNS TV — Firestore Security Rules
+// Firebase Console → Firestore Database → Rules → yeh poora text paste karein → Publish
+// ⚠ Neeche isAdmin() mein apna admin email likhein (wahi jo js/config.js → adminEmails mein hai)
+// =============================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && request.auth.token.email in ['hnstv.admin@example.com'];
+    }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+
+    // 👤 Users — apna profile khud, list sirf admin
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, update: if isOwner(uid) && request.resource.data.email == request.auth.token.email;
+      allow delete: if isAdmin();
+
+      // 🎓 Kharide hue courses — padhna user khud, dena/lena sirf admin
+      match /courses/{slug} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow write: if isAdmin();
+      }
+    }
+
+    // 💬 Sawalat — sab parh sakte hain, login wala pooch sakta hai, jawab sirf admin
+    match /questions/{id} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.question is string
+        && request.resource.data.question.size() >= 5
+        && request.resource.data.question.size() <= 1000
+        && request.resource.data.answer == '';
+      allow update, delete: if isAdmin();
+    }
+
+    // 💳 Payments — user apni request banata/dekhta hai, manzoori sirf admin
+    match /payments/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.tid is string
+        && request.resource.data.tid.size() >= 6;
+      allow update, delete: if isAdmin();
+    }
+
+    // 💰 Paid course ki videos — sirf kharidne wala (ya admin) parh sakta hai
+    match /courses/{slug} {
+      allow read: if isAdmin()
+        || (signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)/courses/$(slug)));
+      allow write: if isAdmin();
+    }
+
+    // 📡 Website ka data (videos, series) — sab parh sakte hain, publish sirf admin
+    match /catalog/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
